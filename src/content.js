@@ -1,7 +1,6 @@
 (() => {
   "use strict";
 
-  const ROOT_ID = "mostaql-filterer-root";
   const STORAGE_KEY = "mostaqlFiltererState";
   const DEFAULT_STATE = {
     budgetMin: "",
@@ -31,7 +30,9 @@
   let observer = null;
   let bootstrapObserver = null;
   let isFetching = false;
+  let initialized = false;
   let hasAppliedFilters = false;
+  let latestStatus = "";
   const PAGE_FETCH_DELAY_MS = 900;
   const DETAIL_FETCH_DELAY_MS = 650;
 
@@ -288,12 +289,14 @@
   }
 
   function updateSummary() {
-    const summary = document.querySelector("[data-mf-summary]");
-    if (!summary) return;
+    const summary = getSummaryText();
+    if (summary) sendRuntimeMessage({ type: "MF_STATUS", status: latestStatus, summary });
+  }
 
+  function getSummaryText() {
     const visible = document.querySelectorAll("tr.project-row:not(.mf-hidden-row)").length;
     const total = document.querySelectorAll("tr.project-row").length;
-    summary.textContent = total ? `المعروض الآن: ${visible} من ${total} مشروع` : "";
+    return total ? `المعروض الآن: ${visible} من ${total} مشروع` : "";
   }
 
   function parseProposalCount(row) {
@@ -382,6 +385,8 @@
     setNativeValue('#project__budget_min, [data-filter="budgetMin"]', state.budgetMin);
     setNativeValue('#project__budget_max, [data-filter="budgetMax"]', state.budgetMax);
 
+    if (state.categories.length > 1) return;
+
     const selected = new Set(state.categories);
     for (const input of document.querySelectorAll('input[data-filter="category"], input[name="categories[]"]')) {
       const shouldCheck = selected.has(input.value);
@@ -401,8 +406,8 @@
     setOrDelete(params, "budget_max", state.budgetMax);
     params.delete("category");
     params.delete("categories[]");
-    for (const category of state.categories) {
-      params.append("category", category);
+    if (state.categories.length === 1) {
+      params.append("category", state.categories[0]);
     }
 
     history.replaceState(null, "", url);
@@ -423,7 +428,7 @@
       applyUrlFallback();
     }
 
-    if (Number(state.pagesToFetch || 1) > 1) {
+    if (Number(state.pagesToFetch || 1) > 1 || state.categories.length > 1) {
       await fetchProjectPages();
     } else if (syncNative && shouldReadProjectDetails()) {
       await hydrateProjectDetails(prepareExistingRows());
@@ -471,25 +476,35 @@
       const allRows = [];
       const seenProjects = new Set();
       const pageCounts = [];
-      for (let page = 1; page <= pages; page += 1) {
-        if (page > 1) await delay(PAGE_FETCH_DELAY_MS);
-        setStatus(`جاري جلب الصفحة ${page} من ${pages}...`);
-        const doc = await fetchPageDocument(page);
-        const rows = cloneRowsFromDocument(doc, page);
-        let added = 0;
+      const categoryFetches = state.categories.length ? state.categories : [""];
+      let requestCount = 0;
 
-        for (const row of rows) {
-          const projectUrl = row.dataset.mfProjectUrl;
-          if (!projectUrl || seenProjects.has(projectUrl)) continue;
-          seenProjects.add(projectUrl);
-          allRows.push(row);
-          added += 1;
+      for (const category of categoryFetches) {
+        for (let page = 1; page <= pages; page += 1) {
+          if (requestCount > 0) await delay(PAGE_FETCH_DELAY_MS);
+          const categoryLabel = category ? ` للتصنيف ${category}` : "";
+          setStatus(`جاري جلب الصفحة ${page} من ${pages}${categoryLabel}...`);
+          const doc = await fetchPageDocument(page, category);
+          const rows = cloneRowsFromDocument(doc, page, category);
+          let added = 0;
+
+          for (const row of rows) {
+            const projectUrl = row.dataset.mfProjectUrl;
+            if (!projectUrl || seenProjects.has(projectUrl)) continue;
+            seenProjects.add(projectUrl);
+            allRows.push(row);
+            added += 1;
+          }
+
+          pageCounts.push(`${category || "all"} ${page}: ${added}`);
+          requestCount += 1;
         }
-
-        pageCounts.push(`${page}: ${added}`);
       }
 
       collection.replaceChildren(...allRows);
+      updateSummary();
+      const sourceLabel = state.categories.length > 1 ? `${pages} صفحة لكل من ${categoryFetches.length} تصنيف` : `${pages} صفحة`;
+      setStatus(`تم جلب ${allRows.length} مشروع من ${sourceLabel}. جاري تطبيق الفلاتر...`);
 
       if (shouldReadProjectDetails()) {
         await hydrateProjectDetails(allRows);
@@ -498,14 +513,14 @@
       applyClientFilters();
       updateSummary();
       const visible = document.querySelectorAll("tr.project-row:not(.mf-hidden-row)").length;
-      setStatus(`تم جلب ${allRows.length} مشروع من ${pages} صفحة. المطابق للفلاتر: ${visible}. الصفحات: ${pageCounts.join("، ")}.`);
+      setStatus(`تم جلب ${allRows.length} مشروع من ${sourceLabel}. المطابق للفلاتر: ${visible}. الصفحات: ${pageCounts.join("، ")}.`);
     } finally {
       isFetching = false;
     }
   }
 
-  async function fetchPageDocument(page) {
-    const url = buildProjectsPageUrl(page);
+  async function fetchPageDocument(page, category = "") {
+    const url = buildProjectsPageUrl(page, category);
     const response = await fetch(url.toString(), {
       credentials: "include",
       headers: {
@@ -518,23 +533,31 @@
     return new DOMParser().parseFromString(html, "text/html");
   }
 
-  function buildProjectsPageUrl(page) {
+  function buildProjectsPageUrl(page, category = "") {
     const url = new URL(location.href);
+    url.pathname = category ? getCategoryPath(category) : "/projects";
     url.searchParams.set("page", String(page));
-    url.searchParams.delete("budget_min");
-    url.searchParams.delete("budget_max");
+    setOrDelete(url.searchParams, "budget_min", state.budgetMin);
+    setOrDelete(url.searchParams, "budget_max", state.budgetMax);
     url.searchParams.delete("project__budget_min");
     url.searchParams.delete("project__budget_max");
 
-    if (state.categories.length) {
-      url.searchParams.delete("category");
-      url.searchParams.delete("categories[]");
-      for (const category of state.categories) {
-        url.searchParams.append("category", category);
-      }
+    url.searchParams.delete("category");
+    url.searchParams.delete("categories[]");
+    if (category && !isSlugValue(category)) {
+      url.searchParams.append("category", category);
     }
 
     return url;
+  }
+
+  function getCategoryPath(category) {
+    if (!isSlugValue(category)) return "/projects";
+    return `/projects/${encodeURIComponent(category)}`;
+  }
+
+  function isSlugValue(value) {
+    return /^[a-z0-9][a-z0-9_-]*$/i.test(String(value || ""));
   }
 
   function extractHtmlFromResponse(text) {
@@ -546,11 +569,12 @@
     }
   }
 
-  function cloneRowsFromDocument(doc, page) {
+  function cloneRowsFromDocument(doc, page, category = "") {
     return [...doc.querySelectorAll("tr.project-row")].map((row) => {
       const clone = document.importNode(row, true);
       clone.classList.remove("mf-hidden-row");
       clone.dataset.mfFetchedPage = String(page);
+      clone.dataset.mfFetchedCategory = category;
       clone.dataset.mfProjectUrl = canonicalProjectUrl(getProjectUrl(clone));
       return clone;
     });
@@ -655,32 +679,19 @@
   }
 
   function setStatus(message) {
-    const status = document.querySelector("[data-mf-status]");
-    if (status) status.textContent = message;
+    latestStatus = message;
+    sendRuntimeMessage({ type: "MF_STATUS", status: latestStatus, summary: getSummaryText() });
   }
 
   async function init() {
     if (!location.hostname.endsWith("mostaql.com") || !location.pathname.startsWith("/projects")) return;
-    if (document.getElementById(ROOT_ID)) return;
-
-    state = await storage.get();
-
-    const insertion = getInsertionTarget();
-    if (!insertion) return;
-
-    const root = document.createElement("div");
-    root.id = ROOT_ID;
-    root.className = "mf-root";
-    renderPanel(root);
-
-    if (insertion.mode === "append") {
-      insertion.target.append(root);
-    } else if (insertion.mode === "prepend") {
-      insertion.target.prepend(root);
-    } else {
-      insertion.target.insertAdjacentElement("afterend", root);
+    if (initialized) {
+      watchProjectCollection();
+      return;
     }
 
+    state = await storage.get();
+    initialized = true;
     watchProjectCollection();
 
     if (bootstrapObserver) {
@@ -693,6 +704,7 @@
     const collection = document.querySelector('[data-filter="collection"]');
     if (!collection || observer) return;
     observer = new MutationObserver(() => {
+      if (isFetching) return;
       if (hasAppliedFilters) applyClientFilters();
       updateSummary();
     });
@@ -701,7 +713,7 @@
 
   function boot() {
     init();
-    if (!document.getElementById(ROOT_ID) && !bootstrapObserver) {
+    if (!initialized && !bootstrapObserver) {
       bootstrapObserver = new MutationObserver(() => init());
       bootstrapObserver.observe(document.documentElement, { childList: true, subtree: true });
       setTimeout(() => {
@@ -716,6 +728,60 @@
   function delay(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
+
+  function getContext() {
+    return {
+      state,
+      categories: getNativeCategories(),
+      summary: getSummaryText(),
+      status: latestStatus
+    };
+  }
+
+  function sendRuntimeMessage(message) {
+    if (!globalThis.chrome?.runtime?.sendMessage) return;
+    chrome.runtime.sendMessage(message).catch(() => {});
+  }
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (!message?.type?.startsWith("MF_")) return false;
+
+    (async () => {
+      await init();
+
+      if (message.type === "MF_GET_CONTEXT") {
+        sendResponse(getContext());
+        return;
+      }
+
+      if (message.type === "MF_UPDATE_STATE") {
+        state = { ...DEFAULT_STATE, ...(message.state || {}) };
+        await storage.set(state);
+        sendResponse(getContext());
+        return;
+      }
+
+      if (message.type === "MF_APPLY") {
+        state = { ...DEFAULT_STATE, ...(message.state || {}) };
+        await storage.set(state);
+        await applyFilters({ syncNative: true });
+        sendResponse(getContext());
+        return;
+      }
+
+      if (message.type === "MF_RESET") {
+        resetFilters();
+        sendResponse(getContext());
+        return;
+      }
+
+      sendResponse(getContext());
+    })().catch((error) => {
+      sendResponse({ error: error?.message || String(error), ...getContext() });
+    });
+
+    return true;
+  });
 
   boot();
 })();

@@ -1,12 +1,12 @@
 # Mostaql Filterer
 
-Mostaql Filterer is a Chrome Manifest V3 extension that adds an extra filtering panel to the Mostaql projects page.
+Mostaql Filterer is a Chrome Manifest V3 extension that adds a popup filtering panel for the Mostaql projects page.
 
 It is designed for freelancers who want to scan `https://mostaql.com/projects` more efficiently by combining Mostaql's native filters with client-side filters that Mostaql does not expose directly.
 
 ## Features
 
-- Adds a `فلتر مستقل` button beside the existing Mostaql sort controls.
+- Opens the filter panel from the Chrome extension icon.
 - Filters projects by budget range.
 - Filters by proposal count.
 - Fetches multiple result pages from page 1 up to the number you enter.
@@ -25,18 +25,19 @@ It is designed for freelancers who want to scan `https://mostaql.com/projects` m
 4. Click `Load unpacked`.
 5. Select the repository folder.
 6. Open or refresh `https://mostaql.com/projects`.
+7. Click the Mostaql Filterer icon in Chrome's extensions area.
 
 The extension is not published to the Chrome Web Store. It is meant to be loaded as an unpacked extension.
 
 ## How It Works
 
-The extension runs as a content script on Mostaql project-list pages:
+The extension popup controls a content script that runs on Mostaql project-list pages:
 
 - `https://mostaql.com/projects`
 - `https://mostaql.com/projects?...`
 - `https://mostaql.com/projects/<category>`
 
-It injects a compact filter panel into the page toolbar. The panel does not modify your account, submit proposals, send messages, or perform any destructive action. It only reads project-list pages and project detail pages that your logged-in browser can already access.
+The projects page must be open, because the popup sends commands to that page to read and update the visible project list. The extension does not modify your account, submit proposals, send messages, or perform any destructive action. It only reads project-list pages and project detail pages that your logged-in browser can already access.
 
 ## Filter Details
 
@@ -131,12 +132,15 @@ These choices are deliberate. The extension favors stable browsing and lower req
 
 ## Development
 
-There is no build step. The extension is plain HTML-injected JavaScript and CSS:
+There is no build step. The extension is plain JavaScript, HTML, and CSS:
 
 ```text
 manifest.json
 src/content.js
 src/content.css
+src/popup.html
+src/popup.css
+src/popup.js
 icons/
 ```
 
@@ -144,6 +148,7 @@ To validate the JavaScript:
 
 ```bash
 node --check src/content.js
+node --check src/popup.js
 ```
 
 To validate the manifest:

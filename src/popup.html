@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Mostaql Filterer</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main class="mf-popup">
+      <div class="mf-header">
+        <div class="mf-title-row">
+          <h1>فلترة المشاريع</h1>
+          <button class="mf-github" type="button" id="githubButton" aria-label="GitHub" title="GitHub">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.08-2.7-1.08-.37-.92-.9-1.17-.9-1.17-.72-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82A7.6 7.6 0 0 1 8 3.89c.68 0 1.36.09 1.99.27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.17c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/>
+            </svg>
+          </button>
+        </div>
+        <p id="tabStatus">جاري البحث عن صفحة المشاريع...</p>
+      </div>
+
+      <form id="filterForm" hidden>
+        <div class="mf-grid">
+          <label class="mf-field">
+            <span>أقل ميزانية ($)</span>
+            <input class="mf-input" type="number" min="0" inputmode="numeric" data-mf-field="budgetMin">
+          </label>
+          <label class="mf-field">
+            <span>أعلى ميزانية ($)</span>
+            <input class="mf-input" type="number" min="0" inputmode="numeric" data-mf-field="budgetMax">
+          </label>
+        </div>
+
+        <div class="mf-grid">
+          <label class="mf-field">
+            <span>أقل عروض</span>
+            <input class="mf-input" type="number" min="0" inputmode="numeric" data-mf-field="proposalsMin">
+          </label>
+          <label class="mf-field">
+            <span>أعلى عروض</span>
+            <input class="mf-input" type="number" min="0" inputmode="numeric" data-mf-field="proposalsMax">
+          </label>
+        </div>
+
+        <div class="mf-grid">
+          <label class="mf-field">
+            <span>عدد الصفحات</span>
+            <input class="mf-input" type="number" min="1" max="100" inputmode="numeric" data-mf-field="pagesToFetch">
+          </label>
+          <label class="mf-field">
+            <span>أقل معدل توظيف %</span>
+            <input class="mf-input" type="number" min="0" max="100" inputmode="numeric" data-mf-field="hiringRateMin">
+          </label>
+        </div>
+
+        <label class="mf-inline-check">
+          <input type="checkbox" data-mf-field="includeUnratedHiring">
+          <span>تضمين العملاء الذين لم يحسب معدلهم بعد</span>
+        </label>
+
+        <div class="mf-grid">
+          <label class="mf-field">
+            <span>أحدث من عدد أيام</span>
+            <input class="mf-input" type="number" min="1" inputmode="numeric" data-mf-field="maxAgeDays">
+          </label>
+          <span></span>
+        </div>
+
+        <div class="mf-field">
+          <span>التصنيف</span>
+          <div class="mf-category-list" id="categoryList"></div>
+        </div>
+
+        <div class="mf-actions">
+          <button class="mf-action mf-action-primary" type="submit">تطبيق</button>
+          <button class="mf-action" type="button" id="resetButton">إعادة ضبط</button>
+        </div>
+      </form>
+
+      <button class="mf-open" type="button" id="openProjects" hidden>فتح صفحة المشاريع</button>
+      <div class="mf-summary" id="summary"></div>
+      <div class="mf-status" id="status"></div>
+
+      <section class="mf-update" id="updateOverlay" hidden>
+        <div class="mf-update-box">
+          <h2>إصدار جديد متاح</h2>
+          <p id="updateMessage"></p>
+          <div class="mf-update-actions">
+            <button class="mf-action mf-action-primary" type="button" id="visitUpdate">الذهاب إلى GitHub</button>
+            <button class="mf-action" type="button" id="dismissUpdate">الاستمرار على الإصدار الحالي</button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

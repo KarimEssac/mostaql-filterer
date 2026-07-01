@@ -11,6 +11,7 @@
   },
   "action": {
     "default_title": "Mostaql Filterer",
+    "default_popup": "src/popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",
@@ -35,6 +36,10 @@
     }
   ],
   "permissions": [
-    "storage"
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://raw.githubusercontent.com/KarimEssac/mostaql-filterer/*"
   ]
 }
