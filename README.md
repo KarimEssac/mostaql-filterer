@@ -46,6 +46,8 @@ In the popup, select one or more categories under `التصنيف` and turn on `
 
 Chrome checks the first page of each selected category, sorted by newest, about once a minute while the browser is running. The first successful check after enabling alerts records existing projects silently. A newly selected category also starts with a silent check. Clicking an alert opens the project in a new tab.
 
+Successive pages are compared by project ID. Newly visible listings within the overlapping results can qualify even when Mostaql reports a posting time from before the previous check. Older results that move onto the bottom of the first page are recorded silently.
+
 ## Filter Details
 
 ### Budget
@@ -163,6 +165,7 @@ node --check src/popup.js
 node --check src/background.js
 node --check src/offscreen.js
 node --check src/projects.js
+node --test tests/project-alerts.test.js
 ```
 
 To validate the manifest:
@@ -175,7 +178,7 @@ After editing, reload the extension from `chrome://extensions` and refresh Mosta
 
 ## Version
 
-Current extension version: `1.1`.
+Current extension version: `1.1.1`.
 
 The version is intentionally fixed until manually changed.
 

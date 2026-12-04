@@ -111,16 +111,28 @@ async function fetchData(url, kind, signal) {
   return reply.data;
 }
 
-function isNewProject(project, cursor, checkedAt) {
-  if (!cursor) return false;
+function isNewWithoutOverlap(project, cursor, checkedAt) {
   if (project.publishedAt !== null) {
     return project.publishedAt > cursor.checkedAt && project.publishedAt <= checkedAt;
   }
-  // Relative times are rounded. The project ID also guards against older rows moving up.
+  if (cursor.projectIds?.length === 0 && cursor.maxId === 0) return true;
   const recent = project.ageHours === ""
     ? cursor.maxId > 0
     : project.ageHours * HOUR <= checkedAt - cursor.checkedAt + 60_000;
   return recent && project.id > cursor.maxId;
+}
+
+function findNewProjectIds(projects, cursor, seen, checkedAt) {
+  if (!cursor) return new Set();
+
+  // Older versions saved the IDs across categories. Use them until this category
+  // has its own snapshot. An older project moving onto the page appears after the overlap.
+  const previous = cursor.projectIds ? new Set(cursor.projectIds) : seen;
+  const lastOverlap = projects.findLastIndex(({ id }) => previous.has(id));
+  const candidates = lastOverlap < 0
+    ? projects.filter((project) => isNewWithoutOverlap(project, cursor, checkedAt))
+    : projects.slice(0, lastOverlap);
+  return new Set(candidates.filter(({ id }) => !seen.has(id) && !previous.has(id)).map(({ id }) => id));
 }
 
 async function checkProjects(signal) {
@@ -151,19 +163,21 @@ async function checkProjects(signal) {
       const checkedAt = Date.now();
       const projects = await fetchData(url, "listing", signal);
       const cursor = cursors.get(category);
+      const newProjectIds = findNewProjectIds(projects, cursor, seen, Date.now());
       for (const project of projects) {
         observed.add(project.id);
         const queued = pending.get(project.id);
         if (queued) {
           Object.assign(queued, project, { observedAt: checkedAt });
           if (!queued.categories.includes(category)) queued.categories.push(category);
-        } else if (!seen.has(project.id) && isNewProject(project, cursor, checkedAt)) {
+        } else if (newProjectIds.has(project.id)) {
           pending.set(project.id, { ...project, categories: [category], foundAt: checkedAt, observedAt: checkedAt });
         }
       }
       cursors.set(category, {
         checkedAt,
-        maxId: Math.max(cursor?.maxId || 0, ...projects.map(({ id }) => id))
+        maxId: Math.max(cursor?.maxId || 0, ...projects.map(({ id }) => id)),
+        projectIds: projects.map(({ id }) => id)
       });
     } catch (error) {
       signal.throwIfAborted();
