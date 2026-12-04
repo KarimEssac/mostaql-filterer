@@ -1,32 +1,13 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "mostaqlFiltererState";
-  const DEFAULT_STATE = {
-    budgetMin: "",
-    budgetMax: "",
-    proposalsMin: "",
-    proposalsMax: "",
-    pagesToFetch: "1",
-    hiringRateMin: "",
-    includeUnratedHiring: false,
-    maxAgeDays: "",
-    categories: []
-  };
+  const {
+    DEFAULT_FILTERS, CATEGORIES, normalize, clampNumber, readFilters, writeFilters,
+    numberOrBlank, getCriteria, parseProposalCount, parseAgeHours, matchesListing, matchesDetails,
+    setOrDelete, buildProjectsPageUrl, parseDocument, parseProjectMeta
+  } = MostaqlProjects;
 
-  const categoryFallbacks = [
-    ["business", "أعمال وخدمات استشارية"],
-    ["development", "برمجة، تطوير المواقع والتطبيقات"],
-    ["ai-machine-learning", "ذكاء اصطناعي وتعلم الآلة"],
-    ["engineering-architecture", "هندسة، عمارة وتصميم داخلي"],
-    ["design", "تصميم، فيديو وصوتيات"],
-    ["marketing", "تسويق إلكتروني ومبيعات"],
-    ["writing-translation", "كتابة، تحرير، ترجمة ولغات"],
-    ["support", "دعم، مساعدة وإدخال بيانات"],
-    ["training", "تدريب وتعليم عن بعد"]
-  ];
-
-  let state = { ...DEFAULT_STATE };
+  let state = { ...DEFAULT_FILTERS };
   let observer = null;
   let bootstrapObserver = null;
   let isFetching = false;
@@ -36,39 +17,10 @@
   const PAGE_FETCH_DELAY_MS = 900;
   const DETAIL_FETCH_DELAY_MS = 650;
 
-  const storage = {
-    async get() {
-      if (!globalThis.chrome?.storage?.local) return { ...DEFAULT_STATE };
-      const result = await chrome.storage.local.get(STORAGE_KEY);
-      return { ...DEFAULT_STATE, ...(result[STORAGE_KEY] || {}) };
-    },
-    async set(nextState) {
-      if (!globalThis.chrome?.storage?.local) return;
-      await chrome.storage.local.set({ [STORAGE_KEY]: nextState });
-    }
-  };
-
-  function normalize(value) {
-    return String(value || "").replace(/\s+/g, " ").trim();
-  }
-
   function byTextSelector(selector, text) {
     return [...document.querySelectorAll(selector)].find((node) =>
       normalize(node.textContent || node.value || node.getAttribute("aria-label")).includes(text)
     );
-  }
-
-  function numberOrBlank(value) {
-    if (value === "" || value == null) return "";
-    const numeric = Number(String(value).replace(/[^\d.]/g, ""));
-    return Number.isFinite(numeric) ? numeric : "";
-  }
-
-  function clampNumber(value, min, max, allowBlank = false) {
-    if (allowBlank && value === "") return "";
-    const numeric = Number(value);
-    if (!Number.isFinite(numeric)) return String(min);
-    return String(Math.min(max, Math.max(min, Math.trunc(numeric))));
   }
 
   function getNativeCategories() {
@@ -77,7 +29,7 @@
     ];
 
     if (!inputs.length) {
-      return categoryFallbacks.map(([value, label]) => ({ value, label }));
+      return CATEGORIES;
     }
 
     return inputs.map((input) => ({
@@ -284,7 +236,7 @@
       maxAgeDays: clampNumber(panel.querySelector('[data-mf-field="maxAgeDays"]')?.value || "", 1, 3650, true),
       categories: [...panel.querySelectorAll("[data-mf-category]:checked")].map((input) => input.value)
     };
-    storage.set(state);
+    writeFilters(state);
     updateSummary();
   }
 
@@ -299,78 +251,22 @@
     return total ? `المعروض الآن: ${visible} من ${total} مشروع` : "";
   }
 
-  function parseProposalCount(row) {
-    const text = normalize(row.textContent);
-    if (text.includes("أضف أول عرض")) return 0;
-
-    const match = text.match(/(\d+)\s*(?:عرض|عروض|عروضاً)/);
-    return match ? Number(match[1]) : 0;
-  }
-
-  function parseAgeHours(row) {
-    const timeText = normalize(row.querySelector("time")?.textContent || row.textContent);
-    const match = timeText.match(/منذ\s+(\d+)?\s*(دقيقة|دقائق|ساعة|ساعات|يوم|أيام|أسبوع|أسابيع|شهر|أشهر)/);
-    if (!match) {
-      if (timeText.includes("الآن") || timeText.includes("لحظات")) return 0;
-      return "";
-    }
-
-    const value = Number(match[1] || 1);
-    if (!Number.isFinite(value)) return "";
-
-    const unit = match[2];
-    if (unit === "دقيقة" || unit === "دقائق") return value / 60;
-    if (unit === "ساعة" || unit === "ساعات") return value;
-    if (unit === "يوم" || unit === "أيام") return value * 24;
-    if (unit === "أسبوع" || unit === "أسابيع") return value * 24 * 7;
-    if (unit === "شهر" || unit === "أشهر") return value * 24 * 30;
-
-    return "";
-  }
-
   function applyClientFilters() {
-    const budgetMin = numberOrBlank(state.budgetMin);
-    const budgetMax = numberOrBlank(state.budgetMax);
-    const min = numberOrBlank(state.proposalsMin);
-    const max = numberOrBlank(state.proposalsMax);
-    const hiringMin = numberOrBlank(state.hiringRateMin);
-    const maxAgeDays = numberOrBlank(state.maxAgeDays);
-    const maxAgeHours = maxAgeDays === "" ? "" : maxAgeDays * 24;
-
+    const criteria = getCriteria(state);
     for (const row of document.querySelectorAll("tr.project-row")) {
-      const count = parseProposalCount(row);
-      const belowMin = min !== "" && count < min;
-      const aboveMax = max !== "" && count > max;
-      const ageHours = parseAgeHours(row);
-      const tooOld = maxAgeHours !== "" && (ageHours === "" || ageHours > maxAgeHours);
+      const listing = { proposals: parseProposalCount(row) || 0, ageHours: parseAgeHours(row) };
+      const details = {
+        budget: {
+          min: numberOrBlank(row.dataset.mfBudgetMin),
+          max: numberOrBlank(row.dataset.mfBudgetMax)
+        },
+        hiringRate: { value: numberOrBlank(row.dataset.mfHiringRate) }
+      };
 
-      const rowBudgetMin = row.dataset.mfBudgetMin === "" ? "" : Number(row.dataset.mfBudgetMin);
-      const rowBudgetMax = row.dataset.mfBudgetMax === "" ? "" : Number(row.dataset.mfBudgetMax);
-      const budgetFilterActive = budgetMin !== "" || budgetMax !== "";
-      const hasBudget = Number.isFinite(rowBudgetMin) && Number.isFinite(rowBudgetMax);
-      const budgetMatches =
-        !budgetFilterActive ||
-        !hasBudget ||
-        rangesOverlap(rowBudgetMin, rowBudgetMax, budgetMin, budgetMax);
-
-      const hiringRate = row.dataset.mfHiringRate === "" ? "" : Number(row.dataset.mfHiringRate);
-      const unratedHiring = hiringRate === "" || !Number.isFinite(hiringRate);
-      const belowHiring = hiringMin !== "" && (
-        (unratedHiring && !state.includeUnratedHiring) ||
-        (!unratedHiring && hiringRate < hiringMin)
-      );
-
-      row.classList.toggle(
-        "mf-hidden-row",
-        belowMin || aboveMax || tooOld || !budgetMatches || belowHiring
-      );
+      const matches = matchesListing(listing, criteria) &&
+        matchesDetails(details, criteria, { allowUnknown: true });
+      row.classList.toggle("mf-hidden-row", !matches);
     }
-  }
-
-  function rangesOverlap(projectMin, projectMax, filterMin, filterMax) {
-    const requestedMin = filterMin === "" ? Number.NEGATIVE_INFINITY : filterMin;
-    const requestedMax = filterMax === "" ? Number.POSITIVE_INFINITY : filterMax;
-    return projectMax >= requestedMin && projectMin <= requestedMax;
   }
 
   function setNativeValue(selector, value) {
@@ -413,14 +309,6 @@
     history.replaceState(null, "", url);
   }
 
-  function setOrDelete(params, key, value) {
-    if (value === "" || value == null) {
-      params.delete(key);
-    } else {
-      params.set(key, value);
-    }
-  }
-
   async function applyFilters({ syncNative }) {
     hasAppliedFilters = true;
     if (syncNative) {
@@ -439,7 +327,7 @@
   }
 
   function shouldReadProjectDetails() {
-    return state.hiringRateMin !== "" || state.budgetMin !== "" || state.budgetMax !== "";
+    return getCriteria(state).needsDetails;
   }
 
   function prepareExistingRows() {
@@ -449,9 +337,9 @@
     });
   }
 
-  function resetFilters() {
-    state = { ...DEFAULT_STATE };
-    storage.set(state);
+  async function resetFilters() {
+    state = { ...DEFAULT_FILTERS };
+    await writeFilters(state);
     for (const input of document.querySelectorAll(".mf-input")) input.value = "";
     const pagesInput = document.querySelector('[data-mf-field="pagesToFetch"]');
     if (pagesInput) pagesInput.value = "1";
@@ -520,7 +408,7 @@
   }
 
   async function fetchPageDocument(page, category = "") {
-    const url = buildProjectsPageUrl(page, category);
+    const url = buildProjectsPageUrl(location.href, page, category, state);
     const response = await fetch(url.toString(), {
       credentials: "include",
       headers: {
@@ -528,45 +416,7 @@
         "Cache-Control": "no-cache"
       }
     });
-    const text = await response.text();
-    const html = extractHtmlFromResponse(text);
-    return new DOMParser().parseFromString(html, "text/html");
-  }
-
-  function buildProjectsPageUrl(page, category = "") {
-    const url = new URL(location.href);
-    url.pathname = category ? getCategoryPath(category) : "/projects";
-    url.searchParams.set("page", String(page));
-    setOrDelete(url.searchParams, "budget_min", state.budgetMin);
-    setOrDelete(url.searchParams, "budget_max", state.budgetMax);
-    url.searchParams.delete("project__budget_min");
-    url.searchParams.delete("project__budget_max");
-
-    url.searchParams.delete("category");
-    url.searchParams.delete("categories[]");
-    if (category && !isSlugValue(category)) {
-      url.searchParams.append("category", category);
-    }
-
-    return url;
-  }
-
-  function getCategoryPath(category) {
-    if (!isSlugValue(category)) return "/projects";
-    return `/projects/${encodeURIComponent(category)}`;
-  }
-
-  function isSlugValue(value) {
-    return /^[a-z0-9][a-z0-9_-]*$/i.test(String(value || ""));
-  }
-
-  function extractHtmlFromResponse(text) {
-    try {
-      const payload = JSON.parse(text);
-      return payload.html || payload.content || payload.view || payload.data || text;
-    } catch {
-      return text;
-    }
+    return parseDocument(await response.text());
   }
 
   function cloneRowsFromDocument(doc, page, category = "") {
@@ -629,53 +479,7 @@
 
   async function fetchProjectMeta(url) {
     const response = await fetch(url, { credentials: "include" });
-    const html = await response.text();
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    const text = normalize(doc.body?.textContent || "");
-    return {
-      budget: parseBudget(text),
-      hiringRate: parseHiringRate(text)
-    };
-  }
-
-  function parseHiringRate(text) {
-    const index = text.indexOf("معدل التوظيف");
-    if (index < 0) return { value: "", label: "غير متاح" };
-
-    const snippet = text.slice(index, index + 90);
-    if (snippet.includes("لم يحسب بعد")) return { value: "", label: "لم يحسب بعد" };
-
-    const percent = snippet.match(/(\d+(?:[.,]\d+)?)\s*%/);
-    if (percent) {
-      const value = Number(percent[1].replace(",", "."));
-      return { value: Number.isFinite(value) ? value : "", label: `${percent[1]}%` };
-    }
-
-    const numeric = snippet.match(/(\d+(?:[.,]\d+)?)/);
-    if (numeric) {
-      const value = Number(numeric[1].replace(",", "."));
-      return { value: Number.isFinite(value) ? value : "", label: numeric[1] };
-    }
-
-    return { value: "", label: "غير متاح" };
-  }
-
-  function parseBudget(text) {
-    const index = text.indexOf("الميزانية");
-    if (index < 0) return { min: "", max: "" };
-
-    const snippet = text.slice(index, index + 120);
-    const amounts = [...snippet.matchAll(/\$?\s*(\d+(?:[.,]\d+)?)/g)]
-      .map((match) => Number(match[1].replace(",", ".")))
-      .filter(Number.isFinite);
-
-    if (!amounts.length) return { min: "", max: "" };
-    if (amounts.length === 1) return { min: amounts[0], max: amounts[0] };
-
-    return {
-      min: Math.min(amounts[0], amounts[1]),
-      max: Math.max(amounts[0], amounts[1])
-    };
+    return parseProjectMeta(parseDocument(await response.text()));
   }
 
   function setStatus(message) {
@@ -690,7 +494,7 @@
       return;
     }
 
-    state = await storage.get();
+    state = await readFilters();
     initialized = true;
     watchProjectCollection();
 
@@ -755,22 +559,22 @@
       }
 
       if (message.type === "MF_UPDATE_STATE") {
-        state = { ...DEFAULT_STATE, ...(message.state || {}) };
-        await storage.set(state);
+        state = { ...DEFAULT_FILTERS, ...(message.state || {}) };
+        await writeFilters(state);
         sendResponse(getContext());
         return;
       }
 
       if (message.type === "MF_APPLY") {
-        state = { ...DEFAULT_STATE, ...(message.state || {}) };
-        await storage.set(state);
+        state = { ...DEFAULT_FILTERS, ...(message.state || {}) };
+        await writeFilters(state);
         await applyFilters({ syncNative: true });
         sendResponse(getContext());
         return;
       }
 
       if (message.type === "MF_RESET") {
-        resetFilters();
+        await resetFilters();
         sendResponse(getContext());
         return;
       }

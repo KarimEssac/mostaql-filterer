@@ -16,10 +16,11 @@ It is designed for freelancers who want to scan `https://mostaql.com/projects` m
 - Reads classifications from Mostaql's native `التصنيف` checkboxes.
 - Applies filters only when you click `تطبيق`.
 - Stores draft filter values locally with `chrome.storage.local`.
+- Checks selected categories about once a minute and shows clickable Chrome notifications for new projects when alerts are enabled.
 
 ## Installation
 
-1. Download or clone this repository.
+1. Download or clone this repository. Chrome 120 or later is required.
 2. Open Chrome and go to `chrome://extensions`.
 3. Enable `Developer mode`.
 4. Click `Load unpacked`.
@@ -37,7 +38,13 @@ The extension popup controls a content script that runs on Mostaql project-list 
 - `https://mostaql.com/projects?...`
 - `https://mostaql.com/projects/<category>`
 
-The projects page must be open, because the popup sends commands to that page to read and update the visible project list. The extension does not modify your account, submit proposals, send messages, or perform any destructive action. It only reads project-list pages and project detail pages that your logged-in browser can already access.
+Open the projects page to apply filters to the visible list. You can edit and save filters or manage alerts from the popup on any tab. The extension reads project-list pages and project detail pages using your browser session.
+
+## New Project Alerts
+
+In the popup, select one or more categories under `التصنيف` and turn on `تنبيهات المشاريع الجديدة`. Choose either `التصنيفات المحددة` for category matches or `التصنيفات المحددة وجميع الفلاتر` to also require every configured project filter. Alerts use the saved values as you edit them, so there is no need to press `تطبيق`.
+
+Chrome checks the first page of each selected category, sorted by newest, about once a minute while the browser is running. The first successful check after enabling alerts records existing projects silently. A newly selected category also starts with a silent check. Clicking an alert opens the project in a new tab.
 
 ## Filter Details
 
@@ -118,7 +125,7 @@ Fetching many pages and then fetching every project detail page can create many 
 - Project-detail fetches wait about `650ms` between projects.
 - Project-detail fetches run sequentially, not in parallel.
 - Filters are not applied automatically on typing, page reload, or re-entering the projects page.
-- Network-heavy work starts only after the user explicitly clicks `تطبيق`.
+- Background alerts fetch the latest page per selected category and read project details only when a newly found listing still needs a budget or hiring-rate check.
 
 These choices are deliberate. The extension favors stable browsing and lower request pressure over maximum speed.
 
@@ -127,7 +134,7 @@ These choices are deliberate. The extension favors stable browsing and lower req
 - No external analytics.
 - No remote backend.
 - No tracking.
-- Filter drafts are stored locally in Chrome storage.
+- Filter drafts, alert settings, and recently checked project IDs are stored locally in Chrome storage.
 - Project and detail pages are fetched from `mostaql.com` using the current browser session.
 
 ## Development
@@ -136,8 +143,12 @@ There is no build step. The extension is plain JavaScript, HTML, and CSS:
 
 ```text
 manifest.json
+src/background.js
 src/content.js
 src/content.css
+src/offscreen.html
+src/offscreen.js
+src/projects.js
 src/popup.html
 src/popup.css
 src/popup.js
@@ -149,6 +160,9 @@ To validate the JavaScript:
 ```bash
 node --check src/content.js
 node --check src/popup.js
+node --check src/background.js
+node --check src/offscreen.js
+node --check src/projects.js
 ```
 
 To validate the manifest:
@@ -161,7 +175,7 @@ After editing, reload the extension from `chrome://extensions` and refresh Mosta
 
 ## Version
 
-Current extension version: `1.0`.
+Current extension version: `1.1`.
 
 The version is intentionally fixed until manually changed.
 

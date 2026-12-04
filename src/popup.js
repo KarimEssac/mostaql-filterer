@@ -1,17 +1,10 @@
 (() => {
   "use strict";
 
-  const DEFAULT_STATE = {
-    budgetMin: "",
-    budgetMax: "",
-    proposalsMin: "",
-    proposalsMax: "",
-    pagesToFetch: "1",
-    hiringRateMin: "",
-    includeUnratedHiring: false,
-    maxAgeDays: "",
-    categories: []
-  };
+  const {
+    ORIGIN, ALERT_KEY, WATCH_KEY, DEFAULT_ALERTS, DEFAULT_FILTERS,
+    CATEGORIES, clampNumber, readFilters, writeFilters
+  } = MostaqlProjects;
   const REPO_URL = "https://github.com/KarimEssac/mostaql-filterer";
   const REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/KarimEssac/mostaql-filterer/main/manifest.json";
   const UPDATE_DISMISSED_KEY = "mostaqlFiltererUpdateDismissed";
@@ -28,16 +21,15 @@
   const dismissUpdate = document.getElementById("dismissUpdate");
   const summary = document.getElementById("summary");
   const status = document.getElementById("status");
+  const alertsEnabled = document.getElementById("alertsEnabled");
+  const alertsMode = document.getElementById("alertsMode");
+  const alertsStatus = document.getElementById("alertsStatus");
+  const applyButton = form.querySelector('[type="submit"]');
 
   let targetTabId = null;
-  let state = { ...DEFAULT_STATE };
-
-  function clampNumber(value, min, max, allowBlank = false) {
-    if (allowBlank && value === "") return "";
-    const numeric = Number(value);
-    if (!Number.isFinite(numeric)) return String(min);
-    return String(Math.min(max, Math.max(min, Math.trunc(numeric))));
-  }
+  let state = { ...DEFAULT_FILTERS };
+  let alerts = { ...DEFAULT_ALERTS };
+  let watch;
 
   function readStateFromForm() {
     state = {
@@ -52,7 +44,6 @@
       maxAgeDays: clampNumber(form.querySelector('[data-mf-field="maxAgeDays"]')?.value || "", 1, 3650, true),
       categories: [...form.querySelectorAll("[data-mf-category]:checked")].map((input) => input.value)
     };
-    writeStateToForm();
     return state;
   }
 
@@ -75,7 +66,11 @@
 
   function renderCategories(categories) {
     categoryList.textContent = "";
-    for (const category of categories) {
+    const options = new Map(categories.map((category) => [category.value, category]));
+    for (const value of state.categories) {
+      if (!options.has(value)) options.set(value, { value, label: value });
+    }
+    for (const category of options.values()) {
       const label = document.createElement("label");
       label.className = "mf-category";
 
@@ -108,7 +103,7 @@
   function isProjectsUrl(url) {
     try {
       const parsed = new URL(url);
-      return parsed.hostname.endsWith("mostaql.com") && parsed.pathname.startsWith("/projects");
+      return parsed.origin === ORIGIN && /^\/projects(?:\/|$)/.test(parsed.pathname);
     } catch {
       return false;
     }
@@ -156,10 +151,60 @@
     }
   }
 
+  function renderAlertStatus() {
+    if (!alerts.enabled) {
+      alertsStatus.textContent = "";
+    } else if (!state.categories.length) {
+      alertsStatus.textContent = "اختر تصنيفًا واحدًا على الأقل لبدء التنبيهات.";
+    } else if (watch?.session === alerts.session && watch.failed) {
+      alertsStatus.textContent = "تعذر إكمال فحص مستقل. ستتم إعادة المحاولة تلقائيًا.";
+    } else if (watch?.session !== alerts.session ||
+        state.categories.some((category) => !Object.hasOwn(watch.cursors, category))) {
+      alertsStatus.textContent = "جاري تسجيل المشاريع الحالية لبدء التنبيه عن المشاريع الجديدة.";
+    } else {
+      alertsStatus.textContent = "يتم فحص التصنيفات المحددة كل دقيقة أثناء تشغيل Chrome.";
+    }
+  }
+
+  function writeAlertsToForm() {
+    alertsEnabled.checked = alerts.enabled;
+    alertsMode.value = alerts.mode;
+    renderAlertStatus();
+  }
+
+  async function saveAlerts() {
+    const enabled = alertsEnabled.checked;
+    const previous = alerts;
+    alerts = {
+      enabled,
+      mode: alertsMode.value,
+      session: enabled && !previous.enabled ? crypto.randomUUID() : previous.session
+    };
+    try {
+      renderAlertStatus();
+      await chrome.storage.local.set({ [ALERT_KEY]: alerts });
+    } catch {
+      alerts = previous;
+      writeAlertsToForm();
+      alertsStatus.textContent = "تعذر حفظ إعدادات التنبيهات.";
+    }
+  }
+
   async function init() {
+    const [filters, data] = await Promise.all([readFilters(), chrome.storage.local.get([ALERT_KEY, WATCH_KEY])]);
+    state = filters;
+    alerts = { ...DEFAULT_ALERTS, ...data[ALERT_KEY] };
+    watch = data[WATCH_KEY];
+    renderCategories(CATEGORIES);
+    writeStateToForm();
+    writeAlertsToForm();
+    alertsEnabled.disabled = false;
+    alertsMode.disabled = false;
+    form.hidden = false;
+
     const tab = await findProjectsTab();
     if (!tab?.id) {
-      tabStatus.textContent = "افتح صفحة مشاريع مستقل أولا ثم اضغط على الإضافة.";
+      tabStatus.textContent = "افتح صفحة مشاريع مستقل لتطبيق الفلاتر على الصفحة.";
       openProjects.hidden = false;
       return;
     }
@@ -167,29 +212,30 @@
     targetTabId = tab.id;
     try {
       const context = await sendToContent({ type: "MF_GET_CONTEXT" });
-      state = { ...DEFAULT_STATE, ...(context.state || {}) };
-      renderCategories(context.categories || []);
+      if (context.error) throw new Error(context.error);
+      renderCategories(context.categories?.length ? context.categories : CATEGORIES);
       writeStateToForm();
       summary.textContent = context.summary || "";
       status.textContent = context.status || "";
       tabStatus.textContent = tab.active ? "متصل بصفحة المشاريع الحالية." : "متصل بصفحة مشاريع مفتوحة في المتصفح.";
-      form.hidden = false;
+      applyButton.disabled = false;
     } catch {
+      targetTabId = null;
       tabStatus.textContent = "صفحة المشاريع مفتوحة، لكن تحتاج إلى تحديثها مرة واحدة لتفعيل الإضافة.";
       openProjects.hidden = false;
     }
   }
 
-  form.addEventListener("input", async () => {
-    if (!targetTabId) return;
-    readStateFromForm();
-    await sendToContent({ type: "MF_UPDATE_STATE", state });
-  });
+  alertsEnabled.addEventListener("change", saveAlerts);
+  alertsMode.addEventListener("change", saveAlerts);
 
-  form.addEventListener("change", async () => {
-    if (!targetTabId) return;
-    readStateFromForm();
-    await sendToContent({ type: "MF_UPDATE_STATE", state });
+  form.addEventListener("input", async () => {
+    try {
+      await writeFilters(readStateFromForm());
+      renderAlertStatus();
+    } catch {
+      status.textContent = "تعذر حفظ الفلاتر.";
+    }
   });
 
   form.addEventListener("submit", async (event) => {
@@ -197,29 +243,41 @@
     if (!targetTabId) return;
 
     readStateFromForm();
-    const submit = form.querySelector('[type="submit"]');
-    submit.disabled = true;
+    writeStateToForm();
+    applyButton.disabled = true;
     status.textContent = "جاري تطبيق الفلاتر...";
     try {
       const result = await sendToContent({ type: "MF_APPLY", state });
+      if (result.error) throw new Error(result.error);
       summary.textContent = result.summary || "";
       status.textContent = result.status || "";
+    } catch {
+      status.textContent = "تعذر تطبيق الفلاتر على صفحة المشاريع.";
     } finally {
-      submit.disabled = false;
+      applyButton.disabled = false;
     }
   });
 
   resetButton.addEventListener("click", async () => {
-    if (!targetTabId) return;
-    const result = await sendToContent({ type: "MF_RESET" });
-    state = { ...DEFAULT_STATE, ...(result.state || {}) };
-    writeStateToForm();
-    summary.textContent = result.summary || "";
-    status.textContent = result.status || "";
+    try {
+      if (targetTabId) {
+        const result = await sendToContent({ type: "MF_RESET" });
+        if (result.error) throw new Error(result.error);
+        summary.textContent = result.summary || "";
+      } else {
+        await writeFilters(DEFAULT_FILTERS);
+      }
+      state = { ...DEFAULT_FILTERS };
+      writeStateToForm();
+      renderAlertStatus();
+      status.textContent = "";
+    } catch {
+      status.textContent = "تعذرت إعادة ضبط الفلاتر.";
+    }
   });
 
   openProjects.addEventListener("click", () => {
-    chrome.tabs.create({ url: "https://mostaql.com/projects" });
+    chrome.tabs.create({ url: `${ORIGIN}/projects` });
   });
 
   githubButton.addEventListener("click", () => {
@@ -241,6 +299,14 @@
     summary.textContent = message.summary || summary.textContent;
   });
 
-  init();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes[WATCH_KEY]) return;
+    watch = changes[WATCH_KEY].newValue;
+    renderAlertStatus();
+  });
+
+  init().catch(() => {
+    tabStatus.textContent = "تعذر تحميل إعدادات الإضافة.";
+  });
   checkForUpdate();
 })();

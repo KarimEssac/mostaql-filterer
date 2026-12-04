@@ -20,6 +20,21 @@
         <p id="tabStatus">جاري البحث عن صفحة المشاريع...</p>
       </div>
 
+      <section class="mf-alerts" aria-labelledby="alertsLabel">
+        <label class="mf-alert-toggle">
+          <span id="alertsLabel">تنبيهات المشاريع الجديدة</span>
+          <input type="checkbox" role="switch" id="alertsEnabled" disabled>
+        </label>
+        <label class="mf-alert-mode">
+          <span>إرسال التنبيه عند مطابقة</span>
+          <select id="alertsMode" disabled>
+            <option value="categories">التصنيفات المحددة</option>
+            <option value="all">التصنيفات المحددة وجميع الفلاتر</option>
+          </select>
+        </label>
+        <p class="mf-alert-status" id="alertsStatus" role="status"></p>
+      </section>
+
       <form id="filterForm" hidden>
         <div class="mf-grid">
           <label class="mf-field">
@@ -73,12 +88,12 @@
         </div>
 
         <div class="mf-actions">
-          <button class="mf-action mf-action-primary" type="submit">تطبيق</button>
+          <button class="mf-action mf-action-primary" type="submit" disabled>تطبيق</button>
           <button class="mf-action" type="button" id="resetButton">إعادة ضبط</button>
+          <button class="mf-action" type="button" id="openProjects" hidden>فتح صفحة المشاريع</button>
         </div>
       </form>
 
-      <button class="mf-open" type="button" id="openProjects" hidden>فتح صفحة المشاريع</button>
       <div class="mf-summary" id="summary"></div>
       <div class="mf-status" id="status"></div>
 
@@ -93,6 +108,7 @@
         </div>
       </section>
     </main>
+    <script src="projects.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

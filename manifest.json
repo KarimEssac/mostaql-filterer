@@ -1,8 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Mostaql Filterer",
-  "description": "Adds quick filters to Mostaql projects for budget, proposal count, and categories.",
-  "version": "1.0",
+  "description": "Filters Mostaql projects and sends notifications for new matches.",
+  "version": "1.1",
+  "minimum_chrome_version": "120",
+  "background": {
+    "service_worker": "src/background.js"
+  },
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -27,6 +31,7 @@
         "https://mostaql.com/projects/*"
       ],
       "js": [
+        "src/projects.js",
         "src/content.js"
       ],
       "css": [
@@ -36,10 +41,14 @@
     }
   ],
   "permissions": [
+    "alarms",
+    "notifications",
+    "offscreen",
     "storage",
     "tabs"
   ],
   "host_permissions": [
+    "https://mostaql.com/*",
     "https://raw.githubusercontent.com/KarimEssac/mostaql-filterer/*"
   ]
 }
